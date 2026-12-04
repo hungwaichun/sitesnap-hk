@@ -12,13 +12,58 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 import io
 import datetime
 
-st.set_page_config(page_title="SiteSnap AI - 香港機電工程 AI 文書套件", layout="centered")
-st.title("🏗️ SiteSnap AI - 香港機電工程 AI 文書套件")
-st.caption("專為香港 Building Services / MEP 工程師打造｜一鍵生成 Defect List、Method Statement 及 T&C 報告")
+st.set_page_config(page_title="SiteSnap AI Pro - 香港機電工程 AI 文書系統", layout="centered")
 
-# 呼叫 Gemini API 通用函數 (免依賴外部 SDK，100% 雲端兼容)
-def call_gemini(api_key, prompt, image_bytes=None):
-    url = f"https://googleapis.com{api_key}"
+try:
+    API_KEY = st.secrets["GEMINI_API_KEY"]
+    ACCESS_CODE = st.secrets.get("ACCESS_CODE", "HKU2026")
+except Exception:
+    API_KEY = ""
+    ACCESS_CODE = "HKU2026"
+
+st.sidebar.title("🔐 會員授權驗證")
+user_code = st.sidebar.text_input("輸入公司/個人授權碼", type="password", placeholder="請聯絡管理員獲取試用碼")
+
+if user_code != ACCESS_CODE:
+    st.title("🏗️ SiteSnap AI Pro")
+    st.subheader("專為香港機電工程 (MEP / Building Services) 打造的 AI 文書自動化平台")
+    st.info("👈 請先於左邊欄輸入【授權碼】以解鎖系統功能。")
+    st.markdown("""
+    ### ✨ 核心功能一覽：
+    * **📸 地盤執漏報告 (Defect List Excel)：** 手機影相＋廣東話語音，3秒生成中英對照標準 Excel 報告。
+    * **📝 施工方案生成器 (Method Statement Word)：** 符合香港勞工處及 EMSD COP 安全標準之顧問級文件。
+    * **⚙️ 測試及調試程序 (T&C Plan Word)：** 自動生成調試步驟及現場簽名驗收表。
+    
+    📩 *如需申請 7 天免費試用或公司團隊訂閱，請聯絡創辦人。*
+    """)
+    st.stop()
+
+st.title("🏗️ SiteSnap AI Pro - 香港機電文書系統")
+st.sidebar.success("✅ 授權已驗證")
+st.sidebar.markdown("---")
+
+st.sidebar.subheader("🏢 報告信頭設定 (Letterhead)")
+company_name = st.sidebar.text_input("承建商公司名稱", value="POWER SMART ENGINEERING LTD.")
+project_ref = st.sidebar.text_input("工程編號 (Project Ref)", value="J-2026-MEP-001")
+prepared_by = st.sidebar.text_input("提交人 (Prepared By)", value="Project Coordinator")
+
+st.sidebar.markdown("---")
+mode = st.sidebar.radio(
+    "📂 選擇文書模組：",
+    [
+        "1. 地盤執漏報告 (Defect List Excel)",
+        "2. 施工方案生成器 (Method Statement Word)",
+        "3. 測試及調試程序 (T&C Plan Word)"
+    ]
+)
+
+def call_gemini(prompt, image_bytes=None):
+    base = "https://" + "https://googleapis.com"
+    url = base + "/v1beta/models/gemini-3.5-flash-lite:generateContent"
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": API_KEY
+    }
     parts = [{"text": prompt}]
     if image_bytes:
         b64_str = base64.b64encode(image_bytes).decode("utf-8")
@@ -29,27 +74,11 @@ def call_gemini(api_key, prompt, image_bytes=None):
             }
         })
     payload = {"contents": [{"parts": parts}]}
-    resp = requests.post(url, json=payload, timeout=60)
+    resp = requests.post(url, headers=headers, json=payload, timeout=60)
     if resp.status_code != 200:
         raise Exception(f"API 錯誤 ({resp.status_code}): {resp.text}")
     result = resp.json()
     return result["candidates"][0]["content"]["parts"][0]["text"]
-
-# 側邊欄設定
-try:
-    default_key = st.secrets["GEMINI_API_KEY"]
-except Exception:
-    default_key = ""
-api_key = st.sidebar.text_input("輸入 Google Gemini API Key", value=default_key, type="password")
-st.sidebar.markdown("---")
-mode = st.sidebar.radio(
-    "📂 選擇文書模組：",
-    [
-        "1. 地盤執漏報告 (Defect List Excel)",
-        "2. 施工方案生成器 (Method Statement Word)",
-        "3. 測試及調試程序 (T&C Plan Word)"
-    ]
-)
 
 # ==========================================
 # 模組 1：地盤執漏報告 (Defect List Excel)
@@ -63,9 +92,7 @@ if mode == "1. 地盤執漏報告 (Defect List Excel)":
     voice_note = st.text_area("2. 輸入廣東話/Chinglish 備註（例如：12樓電錶房 DB箱門鉸鬆，叫阿明下星期三搞掂）")
 
     if st.button("✨ AI 生成執漏紀錄"):
-        if not api_key:
-            st.error("請先喺左邊欄輸入 Gemini API Key！")
-        elif not uploaded_file or not voice_note:
+        if not uploaded_file or not voice_note:
             st.warning("請上傳相片同輸入備註！")
         else:
             with st.spinner("Gemini 工程師正在睇相兼整理報告..."):
@@ -84,7 +111,7 @@ if mode == "1. 地盤執漏報告 (Defect List Excel)":
                         "target_date": "預計完成日期（根據備註推算，今日是 {datetime.date.today()}，如無提及填 ASAP）"
                     }}
                     """
-                    raw_text = call_gemini(api_key, prompt, img_bytes)
+                    raw_text = call_gemini(prompt, img_bytes)
                     raw_text = raw_text.strip().replace("```json", "").replace("```", "")
                     data = json.loads(raw_text)
                     data["image_bytes"] = img_bytes
@@ -94,17 +121,33 @@ if mode == "1. 地盤執漏報告 (Defect List Excel)":
                     st.error(f"生成失敗：{e}")
 
     if st.session_state.defects:
-        for idx, item in enumerate(st.session_state.defects, 1):
-            with st.expander(f"#{idx} | {item['location']} - {item['trade']}", expanded=True):
+        st.markdown("---")
+        for idx, item in enumerate(st.session_state.defects):
+            with st.expander(f"#{idx+1} | {item['location']} - {item['trade']}", expanded=True):
                 col1, col2 = st.columns([1, 2])
                 col1.image(item["image_bytes"], use_container_width=True)
                 col2.write(f"**英文：** {item['description_en']}")
                 col2.write(f"**中文：** {item['description_zh']}")
                 col2.write(f"**負責方：** {item['action_by']} | **限期：** {item['target_date']}")
+                if col2.button(f"🗑️ 刪除此項 (#{idx+1})", key=f"del_{idx}"):
+                    st.session_state.defects.pop(idx)
+                    st.rerun()
 
         wb = Workbook()
         ws = wb.active
         ws.title = "Defect List"
+
+        ws.merge_cells('A1:H1')
+        ws['A1'] = f"{company_name} - SITE DEFECT & RECTIFICATION LIST (Project Ref: {project_ref})"
+        ws['A1'].font = Font(name="Arial", size=13, bold=True, color="1F4E78")
+        ws['A1'].alignment = Alignment(horizontal="left", vertical="center")
+        ws.row_dimensions[1].height = 25
+
+        ws.merge_cells('A2:H2')
+        ws['A2'] = f"Prepared By: {prepared_by}   |   Date: {datetime.date.today()}"
+        ws['A2'].font = Font(name="Arial", size=10, italic=True)
+        ws.row_dimensions[2].height = 20
+
         header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
         header_font = Font(name="Arial", size=11, bold=True, color="FFFFFF")
         cell_font = Font(name="Arial", size=10)
@@ -117,9 +160,9 @@ if mode == "1. 地盤執漏報告 (Defect List Excel)":
 
         headers = ["Item", "Location 位置", "Trade 工種", "Description (EN)", "問題描述 (中)", "Photo 相片", "Action By 判頭", "Target Date 限期"]
         ws.append(headers)
-        ws.row_dimensions[1].height = 28
+        ws.row_dimensions[3].height = 28
         for col_idx in range(1, 9):
-            c = ws.cell(row=1, column=col_idx)
+            c = ws.cell(row=3, column=col_idx)
             c.fill, c.font, c.border = header_fill, header_font, thin_border
             c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
@@ -128,7 +171,7 @@ if mode == "1. 地盤執漏報告 (Defect List Excel)":
             ws.column_dimensions[col_letter].width = width
 
         for idx, item in enumerate(st.session_state.defects, 1):
-            row_num = idx + 1
+            row_num = idx + 3
             ws.row_dimensions[row_num].height = 115
             ws.append([idx, item['location'], item['trade'], item['description_en'], item['description_zh'], "", item['action_by'], item['target_date']])
             for col_idx in range(1, 9):
@@ -150,9 +193,9 @@ if mode == "1. 地盤執漏報告 (Defect List Excel)":
         wb.save(excel_buffer)
         excel_buffer.seek(0)
         st.download_button(
-            "📥 一鍵下載標準 Excel 執漏報告",
+            "📥 一鍵下載標準 Excel 執漏報告（含公司信頭）",
             data=excel_buffer,
-            file_name=f"Defect_Report_{datetime.date.today()}.xlsx",
+            file_name=f"{project_ref}_Defect_Report_{datetime.date.today()}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
 
@@ -166,15 +209,14 @@ elif mode == "2. 施工方案生成器 (Method Statement Word)":
     lang_choice = st.selectbox("輸出語言格式", ["全英文 (香港顧問/大判標準格式)", "中英對照 (方便前線師傅及顧問審閱)"])
 
     if st.button("✨ AI 生成專業 Method Statement (Word)"):
-        if not api_key:
-            st.error("請先喺左邊欄輸入 Gemini API Key！")
-        elif not project_name or not work_scope:
+        if not project_name or not work_scope:
             st.warning("請填寫項目名稱同施工內容！")
         else:
             with st.spinner("正在根據香港機電工程安全及顧問標準撰寫 Method Statement..."):
                 try:
                     prompt = f"""
                     你是一位香港註冊屋宇裝備工程師（RPE - Building Services）。請為以下工程項目撰寫一份專業、可直接提交予顧問（Consultant）審批的 Method Statement（施工方案）。
+                    承建商：{company_name}
                     項目地點：{project_name}
                     施工內容：{work_scope}
                     語言要求：{lang_choice}
@@ -188,15 +230,21 @@ elif mode == "2. 施工方案生成器 (Method Statement Word)":
                     6. SAFETY & RISK ASSESSMENT SUMMARY (安全措施及主要風險評估，符合香港勞工處及機電署《電力(線路)規例工作守則》COP)
                     7. EMERGENCY & CONTINGENCY PLAN (緊急應變措施)
                     """
-                    doc_text = call_gemini(api_key, prompt)
+                    doc_text = call_gemini(prompt)
 
                     doc = Document()
+                    comp_p = doc.add_paragraph()
+                    comp_run = comp_p.add_run(company_name)
+                    comp_run.bold = True
+                    comp_run.font.size = Pt(14)
+                    comp_run.font.color.rgb = RGBColor(31, 78, 120)
+
                     title = doc.add_heading('METHOD STATEMENT (施工方案)', 0)
                     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
                     p_meta = doc.add_paragraph()
                     p_meta.add_run(f"Project: {project_name}\n").bold = True
-                    p_meta.add_run(f"Date: {datetime.date.today()}   |   Document Ref: MS-MEP-001\n")
+                    p_meta.add_run(f"Project Ref: {project_ref}   |   Prepared By: {prepared_by}   |   Date: {datetime.date.today()}\n")
 
                     for line in doc_text.split('\n'):
                         line = line.strip()
@@ -217,10 +265,12 @@ elif mode == "2. 施工方案生成器 (Method Statement Word)":
                     st.success("✅ Method Statement 已生成完畢！")
                     with st.expander("👀 預覽文件內容", expanded=True):
                         st.text(doc_text)
-                    st.download_button(label="📥 一鍵下載標準 Word 檔案 (.docx)",
-                                       data=doc_buffer,
-                                       file_name=f"Method_Statement_{datetime.date.today()}.docx",
-                                       mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                    st.download_button(
+                        label="📥 一鍵下載標準 Word 檔案 (.docx)",
+                        data=doc_buffer,
+                        file_name=f"{project_ref}_Method_Statement_{datetime.date.today()}.docx",
+                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    )
                 except Exception as e:
                     st.error(f"生成失敗：{e}")
 
@@ -233,15 +283,14 @@ elif mode == "3. 測試及調試程序 (T&C Plan Word)":
     tc_system = st.text_area("測試系統及參數", placeholder="例如：VAV Box 風量調節系統及 Split-type 冷氣機組 T&C，包括風量平衡（Air Balancing）、排水測試及 BMS 訊號對點")
 
     if st.button("✨ AI 生成 T&C 程序及現場簽名表格 (Word)"):
-        if not api_key:
-            st.error("請先喺左邊欄輸入 Gemini API Key！")
-        elif not tc_project or not tc_system:
+        if not tc_project or not tc_system:
             st.warning("請填寫項目及測試系統細節！")
         else:
             with st.spinner("正在根據香港屋宇署/機電署 T&C 標準生成文件..."):
                 try:
                     prompt = f"""
                     你是一位香港資深機電測試及調試工程師（Commissioning Engineer）。請為以下系統撰寫符合香港建築署（ArchSD）及機電署（EMSD）標準的 Testing & Commissioning (T&C) Procedure。
+                    承建商：{company_name}
                     項目：{tc_project}
                     系統細節：{tc_system}
 
@@ -252,15 +301,21 @@ elif mode == "3. 測試及調試程序 (T&C Plan Word)":
                     4. STEP-BY-STEP T&C PROCEDURE (詳細測試及調試步驟與合格標準 Acceptance Criteria)
                     5. SAFETY PRECAUTIONS DURING TESTING (測試期間安全注意事項)
                     """
-                    tc_text = call_gemini(api_key, prompt)
+                    tc_text = call_gemini(prompt)
 
                     doc = Document()
+                    comp_p = doc.add_paragraph()
+                    comp_run = comp_p.add_run(company_name)
+                    comp_run.bold = True
+                    comp_run.font.size = Pt(14)
+                    comp_run.font.color.rgb = RGBColor(31, 78, 120)
+
                     title = doc.add_heading('TESTING & COMMISSIONING (T&C) PROCEDURE', 0)
                     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
                     p_meta = doc.add_paragraph()
                     p_meta.add_run(f"Project: {tc_project}\n").bold = True
-                    p_meta.add_run(f"System: {tc_system}\nDate: {datetime.date.today()}\n")
+                    p_meta.add_run(f"Project Ref: {project_ref}   |   System: {tc_system}\nPrepared By: {prepared_by}   |   Date: {datetime.date.today()}\n")
 
                     for line in tc_text.split('\n'):
                         line = line.strip()
@@ -273,7 +328,6 @@ elif mode == "3. 測試及調試程序 (T&C Plan Word)":
                         else:
                             doc.add_paragraph(line)
 
-                    # 加入現場簽名核對表
                     doc.add_heading('6. SITE T&C INSPECTION SIGN-OFF RECORD (現場測試簽署紀錄)', level=1)
                     table = doc.add_table(rows=5, cols=4)
                     table.style = 'Table Grid'
@@ -293,7 +347,7 @@ elif mode == "3. 測試及調試程序 (T&C Plan Word)":
                     st.download_button(
                         label="📥 一鍵下載 T&C 報告 Word 檔案 (.docx)",
                         data=doc_buffer,
-                        file_name=f"TC_Procedure_{datetime.date.today()}.docx",
+                        file_name=f"{project_ref}_TC_Procedure_{datetime.date.today()}.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     )
                 except Exception as e:
