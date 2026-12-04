@@ -1,7 +1,8 @@
 import streamlit as st
-from google import genai
+import requests
 from PIL import Image
 import json
+import base64
 from openpyxl import Workbook
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -15,14 +16,33 @@ st.set_page_config(page_title="SiteSnap AI - 香港機電工程 AI 文書套件"
 st.title("🏗️ SiteSnap AI - 香港機電工程 AI 文書套件")
 st.caption("專為香港 Building Services / MEP 工程師打造｜一鍵生成 Defect List、Method Statement 及 T&C 報告")
 
+# 呼叫 Gemini API 通用函數 (免依賴外部 SDK，100% 雲端兼容)
+def call_gemini(api_key, prompt, image_bytes=None):
+    url = f"https://googleapis.com{api_key}"
+    parts = [{"text": prompt}]
+    if image_bytes:
+        b64_str = base64.b64encode(image_bytes).decode("utf-8")
+        parts.append({
+            "inline_data": {
+                "mime_type": "image/jpeg",
+                "data": b64_str
+            }
+        })
+    payload = {"contents": [{"parts": parts}]}
+    resp = requests.post(url, json=payload, timeout=60)
+    if resp.status_code != 200:
+        raise Exception(f"API 錯誤 ({resp.status_code}): {resp.text}")
+    result = resp.json()
+    return result["candidates"][0]["content"]["parts"][0]["text"]
+
 # 側邊欄設定
 try:
     default_key = st.secrets["GEMINI_API_KEY"]
 except Exception:
     default_key = ""
-    api_key = st.sidebar.text_input("輸入 Google Gemini API Key", value=default_key, type="password")
-    st.sidebar.markdown("---")
-    mode = st.sidebar.radio(
+api_key = st.sidebar.text_input("輸入 Google Gemini API Key", value=default_key, type="password")
+st.sidebar.markdown("---")
+mode = st.sidebar.radio(
     "📂 選擇文書模組：",
     [
         "1. 地盤執漏報告 (Defect List Excel)",
@@ -50,8 +70,7 @@ if mode == "1. 地盤執漏報告 (Defect List Excel)":
         else:
             with st.spinner("Gemini 工程師正在睇相兼整理報告..."):
                 try:
-                    client = genai.Client(api_key=api_key)
-                    img = Image.open(uploaded_file)
+                    img_bytes = uploaded_file.getvalue()
                     prompt = f"""
                     你是一位香港資深機電工程師（Building Services Engineer）。請根據這張地盤相片及現場口語備註：「{voice_note}」，
                     整理成標準的香港商業裝修/機電工程執漏（Defect List）紀錄。
@@ -65,10 +84,10 @@ if mode == "1. 地盤執漏報告 (Defect List Excel)":
                         "target_date": "預計完成日期（根據備註推算，今日是 {datetime.date.today()}，如無提及填 ASAP）"
                     }}
                     """
-                    response = client.models.generate_content(model="gemini-3.5-flash-lite", contents=[img, prompt])
-                    raw_text = response.text.strip().replace("```json", "").replace("```", "")
+                    raw_text = call_gemini(api_key, prompt, img_bytes)
+                    raw_text = raw_text.strip().replace("```json", "").replace("```", "")
                     data = json.loads(raw_text)
-                    data["image_bytes"] = uploaded_file.getvalue()
+                    data["image_bytes"] = img_bytes
                     st.session_state.defects.append(data)
                     st.success("✅ 已成功加入執漏清單！")
                 except Exception as e:
@@ -154,7 +173,6 @@ elif mode == "2. 施工方案生成器 (Method Statement Word)":
         else:
             with st.spinner("正在根據香港機電工程安全及顧問標準撰寫 Method Statement..."):
                 try:
-                    client = genai.Client(api_key=api_key)
                     prompt = f"""
                     你是一位香港註冊屋宇裝備工程師（RPE - Building Services）。請為以下工程項目撰寫一份專業、可直接提交予顧問（Consultant）審批的 Method Statement（施工方案）。
                     項目地點：{project_name}
@@ -170,8 +188,7 @@ elif mode == "2. 施工方案生成器 (Method Statement Word)":
                     6. SAFETY & RISK ASSESSMENT SUMMARY (安全措施及主要風險評估，符合香港勞工處及機電署《電力(線路)規例工作守則》COP)
                     7. EMERGENCY & CONTINGENCY PLAN (緊急應變措施)
                     """
-                    response = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
-                    doc_text = response.text
+                    doc_text = call_gemini(api_key, prompt)
 
                     doc = Document()
                     title = doc.add_heading('METHOD STATEMENT (施工方案)', 0)
@@ -200,12 +217,10 @@ elif mode == "2. 施工方案生成器 (Method Statement Word)":
                     st.success("✅ Method Statement 已生成完畢！")
                     with st.expander("👀 預覽文件內容", expanded=True):
                         st.text(doc_text)
-                    st.download_button(
-                        label="📥 一鍵下載標準 Word 檔案 (.docx)",
-                        data=doc_buffer,
-                        file_name=f"Method_Statement_{datetime.date.today()}.docx",
-                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    )
+                    st.download_button(label="📥 一鍵下載標準 Word 檔案 (.docx)",
+                                       data=doc_buffer,
+                                       file_name=f"Method_Statement_{datetime.date.today()}.docx",
+                                       mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
                 except Exception as e:
                     st.error(f"生成失敗：{e}")
 
@@ -225,7 +240,6 @@ elif mode == "3. 測試及調試程序 (T&C Plan Word)":
         else:
             with st.spinner("正在根據香港屋宇署/機電署 T&C 標準生成文件..."):
                 try:
-                    client = genai.Client(api_key=api_key)
                     prompt = f"""
                     你是一位香港資深機電測試及調試工程師（Commissioning Engineer）。請為以下系統撰寫符合香港建築署（ArchSD）及機電署（EMSD）標準的 Testing & Commissioning (T&C) Procedure。
                     項目：{tc_project}
@@ -238,8 +252,7 @@ elif mode == "3. 測試及調試程序 (T&C Plan Word)":
                     4. STEP-BY-STEP T&C PROCEDURE (詳細測試及調試步驟與合格標準 Acceptance Criteria)
                     5. SAFETY PRECAUTIONS DURING TESTING (測試期間安全注意事項)
                     """
-                    response = client.models.generate_content(model="gemini-3.5-flash-lite", contents=prompt)
-                    tc_text = response.text
+                    tc_text = call_gemini(api_key, prompt)
 
                     doc = Document()
                     title = doc.add_heading('TESTING & COMMISSIONING (T&C) PROCEDURE', 0)
