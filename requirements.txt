@@ -1,5 +1,5 @@
 streamlit
-google-genai
+requests
 openpyxl
 pillow
 python-docx
